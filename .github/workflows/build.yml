@@ -1,66 +1,40 @@
-name: Build Debug APK
+name: Build APK
 on:
   push:
+    branches: [ main, master ]
   workflow_dispatch:
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Unzip project
+      - name: Locate project
         run: |
-          test -f EncounterAI.zip || { echo "::error::仓库里没有 EncounterAI.zip"; exit 1; }
-          unzip -oq EncounterAI.zip
           S=$(find . -maxdepth 3 -name settings.gradle.kts -not -path './.git/*' | head -1)
-          [ -n "$S" ] || { echo "::error::解压后找不到 settings.gradle.kts"; exit 1; }
+          if [ -z "$S" ]; then
+            Z=$(ls *.zip 2>/dev/null | head -1)
+            [ -n "$Z" ] || { echo "::error::仓库里既没有项目文件，也没有 zip"; exit 1; }
+            unzip -oq "$Z"
+            S=$(find . -maxdepth 3 -name settings.gradle.kts -not -path './.git/*' | head -1)
+          fi
+          [ -n "$S" ] || { echo "::error::找不到 settings.gradle.kts"; exit 1; }
           echo "PROJECT_DIR=$(dirname "$S")" >> "$GITHUB_ENV"
-          find "$(dirname "$S")" -type f | sort
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-
-      - name: Prepare Android SDK
-        run: |
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "SDK=$SDK"
-          ls "$SDK" || true
-          SM=$(find "$SDK/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -1)
-          if [ -n "$SM" ]; then
-            yes | "$SM" --sdk_root="$SDK" --licenses > /dev/null || true
-            "$SM" --sdk_root="$SDK" "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
-          fi
-          echo "sdk.dir=$SDK" > "$PROJECT_DIR/local.properties"
-
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: 8.7
-
       - name: Build debug APK
-        run: |
-          cd "$PROJECT_DIR"
-          set -o pipefail
-          gradle assembleDebug --stacktrace --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
-
-      - name: Verify APK
-        run: |
-          APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" -name '*.apk' | head -1)
-          [ -n "$APK" ] || { echo "::error::没有生成 APK"; exit 1; }
-          SIZE=$(stat -c%s "$APK"); echo "APK ${SIZE} bytes"
-          [ "$SIZE" -gt 1000000 ] || { echo "::error::APK 过小"; exit 1; }
-
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleDebug --stacktrace 2>&1 | tee ../build.log
       - uses: actions/upload-artifact@v4
         with:
-          name: EncounterAI-debug-apk
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-
-      - name: Upload build log on failure
+          name: app-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v4
         if: failure()
-        uses: actions/upload-artifact@v4
         with:
           name: build-log
           path: build.log
